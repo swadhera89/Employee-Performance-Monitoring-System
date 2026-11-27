@@ -1,0 +1,815 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Default deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- GLOBAL HELPERS ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidOptionalString(data, key, maxLen) {
+      return !(key in data) || data[key] == null || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isValidTimestamps(data) {
+      return data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isBootstrappedAdmin() {
+      return isSignedIn() &&
+             request.auth.token.email_verified == true &&
+             request.auth.token.email is string &&
+             request.auth.token.email.lower() in [
+               'it.helpdesk@nationalindustries.in',
+               'hrm-u3@nationalindustries.in'
+             ];
+    }
+
+    function userDocExists() {
+      return exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function currentUserData() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function isSuperAdmin() {
+      return isBootstrappedAdmin() || (
+        isSignedIn() &&
+        userDocExists() &&
+        currentUserData().role == 'SUPER_ADMIN' &&
+        currentUserData().accountStatus == 'ACTIVE'
+      );
+    }
+
+    function isDeptAdmin() {
+      return isSignedIn() &&
+             userDocExists() &&
+             currentUserData().role == 'DEPARTMENT_ADMIN' &&
+             currentUserData().accountStatus == 'ACTIVE';
+    }
+
+    function isDeptAdminFor(deptId) {
+      return isDeptAdmin() && currentUserData().departmentId == deptId;
+    }
+
+    function isVerifiedEmailMatch(email) {
+      return isSignedIn() &&
+             request.auth.token.email_verified == true &&
+             email is string &&
+             email.size() > 0 &&
+             request.auth.token.email is string &&
+             request.auth.token.email.lower() == email.lower();
+    }
+
+    // --- VALIDATION HELPERS ---
+
+    function isValidUserAccount(data) {
+      return isValidString(data.uid, 1, 128) &&
+             isValidString(data.email, 3, 200) &&
+             isValidString(data.displayName, 1, 120) &&
+             data.role in ['SUPER_ADMIN', 'DEPARTMENT_ADMIN', 'EMPLOYEE'] &&
+             isValidString(data.employeeId, 0, 64) &&
+             isValidString(data.departmentId, 0, 64) &&
+             isValidString(data.departmentName, 0, 120) &&
+             data.accountStatus in ['ACTIVE', 'INACTIVE'] &&
+             data.preferredLanguage in ['en', 'hi', 'pa'] &&
+             isValidOptionalString(data, 'photoUrl', 500) &&
+             isValidOptionalString(data, 'fcmToken', 500) &&
+             isValidTimestamps(data);
+    }
+
+    function isValidEmployee(data) {
+      return isValidString(data.employeeCode, 2, 40) &&
+             isValidString(data.uid, 0, 128) &&
+             isValidString(data.name, 2, 120) &&
+             isValidString(data.mobileNumber, 0, 30) &&
+             isValidString(data.email, 3, 200) &&
+             isValidString(data.departmentId, 1, 64) &&
+             isValidString(data.departmentName, 1, 120) &&
+             isValidString(data.designation, 1, 120) &&
+             isValidString(data.category, 1, 80) &&
+             isValidString(data.reportingManagerId, 0, 64) &&
+             isValidString(data.reportingManagerName, 0, 120) &&
+             isValidString(data.dateOfJoining, 0, 40) &&
+             isValidString(data.loginId, 1, 200) &&
+             data.role in ['SUPER_ADMIN', 'DEPARTMENT_ADMIN', 'EMPLOYEE'] &&
+             data.accountStatus in ['ACTIVE', 'INACTIVE'] &&
+             data.demoData is bool &&
+             isValidString(data.createdBy, 1, 128) &&
+             isValidString(data.updatedBy, 1, 128) &&
+             isValidTimestamps(data);
+    }
+
+    function isValidDepartment(data) {
+      return isValidString(data.code, 1, 32) &&
+             isValidString(data.name, 2, 120) &&
+             isValidString(data.headEmployeeId, 0, 64) &&
+             isValidString(data.headName, 0, 120) &&
+             data.active is bool &&
+             data.demoData is bool &&
+             isValidString(data.createdBy, 1, 128) &&
+             isValidString(data.updatedBy, 1, 128) &&
+             isValidTimestamps(data);
+    }
+
+    function isValidDesignation(data) {
+      return isValidString(data.title, 2, 120) &&
+             isValidString(data.departmentId, 1, 64) &&
+             isValidString(data.category, 1, 80) &&
+             data.active is bool &&
+             data.demoData is bool &&
+             isValidString(data.createdBy, 1, 128) &&
+             isValidString(data.updatedBy, 1, 128) &&
+             isValidTimestamps(data);
+    }
+
+    function isValidSalesTarget(data) {
+      return isValidString(data.targetCode, 2, 64) &&
+             isValidString(data.employeeUid, 0, 128) &&
+             isValidString(data.employeeId, 1, 64) &&
+             isValidString(data.employeeName, 1, 120) &&
+             isValidString(data.employeeEmail, 0, 200) &&
+             isValidString(data.departmentId, 1, 64) &&
+             isValidString(data.departmentName, 1, 120) &&
+             isValidOptionalString(data, 'customerName', 150) &&
+             isValidOptionalString(data, 'productName', 150) &&
+             data.targetQuantity is number && data.targetQuantity >= 0 &&
+             data.targetSalesAmount is number && data.targetSalesAmount >= 0 &&
+             data.actualSalesQuantity is number && data.actualSalesQuantity >= 0 &&
+             data.actualSalesAmount is number && data.actualSalesAmount >= 0 &&
+             data.startDate is int && data.endDate is int && data.endDate >= data.startDate &&
+             data.reportingFrequency in ['DAILY', 'WEEKLY', 'MONTHLY'] &&
+             isValidOptionalString(data, 'remarks', 500) &&
+             data.status in ['NOT_STARTED', 'IN_PROGRESS', 'PENDING_APPROVAL', 'COMPLETED', 'OVERDUE'] &&
+             data.demoData is bool &&
+             isValidString(data.createdBy, 1, 128) &&
+             isValidString(data.updatedBy, 1, 128) &&
+             isValidTimestamps(data);
+    }
+
+    function isValidProductionTarget(data) {
+      return isValidString(data.targetCode, 2, 64) &&
+             isValidString(data.employeeUid, 0, 128) &&
+             isValidString(data.employeeId, 1, 64) &&
+             isValidString(data.employeeName, 1, 120) &&
+             isValidString(data.employeeEmail, 0, 200) &&
+             isValidString(data.departmentId, 1, 64) &&
+             isValidString(data.departmentName, 1, 120) &&
+             isValidString(data.productName, 1, 150) &&
+             isValidString(data.productCode, 1, 64) &&
+             isValidOptionalString(data, 'productionLine', 120) &&
+             data.targetProductionQuantity is number && data.targetProductionQuantity >= 0 &&
+             data.actualProductionQuantity is number && data.actualProductionQuantity >= 0 &&
+             data.rejectedQuantity is number && data.rejectedQuantity >= 0 &&
+             data.acceptedQuantity is number &&
+             data.startDate is int && data.endDate is int && data.endDate >= data.startDate &&
+             data.shift in ['DAY', 'NIGHT', 'GENERAL'] &&
+             isValidOptionalString(data, 'remarks', 500) &&
+             data.status in ['NOT_STARTED', 'IN_PROGRESS', 'PENDING_APPROVAL', 'COMPLETED', 'OVERDUE'] &&
+             data.demoData is bool &&
+             isValidString(data.createdBy, 1, 128) &&
+             isValidString(data.updatedBy, 1, 128) &&
+             isValidTimestamps(data);
+    }
+
+    function isValidWorkTask(data) {
+      return isValidString(data.taskCode, 2, 64) &&
+             isValidString(data.title, 2, 160) &&
+             isValidString(data.description, 0, 1000) &&
+             isValidString(data.assignedEmployeeUid, 0, 128) &&
+             isValidString(data.assignedEmployeeId, 1, 64) &&
+             isValidString(data.assignedEmployeeName, 1, 120) &&
+             isValidString(data.assignedEmployeeEmail, 0, 200) &&
+             isValidString(data.departmentId, 1, 64) &&
+             isValidString(data.departmentName, 1, 120) &&
+             data.priority in ['LOW', 'MEDIUM', 'HIGH', 'URGENT'] &&
+             data.assignedDate is int && data.startDate is int && data.deadline is int &&
+             data.estimatedHours is number && data.estimatedHours >= 0 &&
+             data.actualHours is number && data.actualHours >= 0 &&
+             data.progressPercentage is int && data.progressPercentage >= 0 && data.progressPercentage <= 100 &&
+             data.status in ['NOT_STARTED', 'IN_PROGRESS', 'PENDING_APPROVAL', 'COMPLETED', 'OVERDUE', 'ON_HOLD', 'REJECTED'] &&
+             isValidOptionalString(data, 'employeeRemarks', 500) &&
+             isValidOptionalString(data, 'supervisorRemarks', 500) &&
+             data.attachmentCount is int && data.attachmentCount >= 0 &&
+             (!('completionDate' in data) || data.completionDate == null || data.completionDate is int) &&
+             data.demoData is bool &&
+             isValidString(data.createdBy, 1, 128) &&
+             isValidString(data.updatedBy, 1, 128) &&
+             isValidTimestamps(data);
+    }
+
+    function isValidDailyProgress(data) {
+      return isValidString(data.entryDate, 8, 20) &&
+             data.recordType in ['SALES', 'PRODUCTION', 'TASK'] &&
+             isValidString(data.targetId, 1, 128) &&
+             isValidString(data.targetTitle, 1, 200) &&
+             isValidString(data.employeeUid, 1, 128) &&
+             isValidString(data.employeeId, 1, 64) &&
+             isValidString(data.employeeName, 1, 120) &&
+             isValidString(data.departmentId, 1, 64) &&
+             isValidString(data.departmentName, 1, 120) &&
+             data.todaySalesAmount is number && data.todaySalesAmount >= 0 &&
+             data.todaySalesQuantity is number && data.todaySalesQuantity >= 0 &&
+             isValidOptionalString(data, 'customerName', 150) &&
+             data.todayProductionQty is number && data.todayProductionQty >= 0 &&
+             data.todayRejectedQty is number && data.todayRejectedQty >= 0 &&
+             data.todayAcceptedQty is number &&
+             data.taskProgressPct is int && data.taskProgressPct >= 0 && data.taskProgressPct <= 100 &&
+             data.hoursSpent is number && data.hoursSpent >= 0 &&
+             isValidString(data.workDescription, 0, 1000) &&
+             data.cumulativeAchievement is number &&
+             data.remainingTarget is number &&
+             isValidString(data.remarks, 0, 500) &&
+             isValidOptionalString(data, 'attachmentNote', 300) &&
+             data.editCount is int && data.editCount >= 0 &&
+             data.demoData is bool &&
+             isValidString(data.createdBy, 1, 128) &&
+             isValidString(data.updatedBy, 1, 128) &&
+             isValidTimestamps(data);
+    }
+
+    function isValidTaskAttachment(data) {
+      return isValidString(data.taskId, 1, 128) &&
+             isValidOptionalString(data, 'progressId', 128) &&
+             isValidString(data.employeeUid, 1, 128) &&
+             isValidString(data.employeeId, 1, 64) &&
+             isValidString(data.departmentId, 1, 64) &&
+             isValidString(data.fileName, 1, 200) &&
+             isValidString(data.mimeType, 1, 100) &&
+             data.sizeBytes is int && data.sizeBytes >= 0 &&
+             isValidOptionalString(data, 'thumbnailBase64', 300000) &&
+             isValidOptionalString(data, 'notes', 500) &&
+             data.demoData is bool &&
+             isValidString(data.createdBy, 1, 128) &&
+             isValidString(data.updatedBy, 1, 128) &&
+             isValidTimestamps(data);
+    }
+
+    function isValidNotification(data) {
+      return isValidString(data.recipientUid, 0, 128) &&
+             isValidString(data.recipientEmployeeId, 1, 64) &&
+             isValidString(data.departmentId, 1, 64) &&
+             isValidString(data.type, 2, 64) &&
+             isValidString(data.title, 1, 160) &&
+             isValidString(data.message, 1, 600) &&
+             isValidString(data.relatedId, 0, 128) &&
+             isValidString(data.relatedType, 0, 64) &&
+             data.read is bool &&
+             data.demoData is bool &&
+             isValidString(data.createdBy, 1, 128) &&
+             isValidString(data.updatedBy, 1, 128) &&
+             isValidTimestamps(data);
+    }
+
+    function isValidChangeRequest(data) {
+      return data.targetType in ['SALES', 'PRODUCTION', 'TASK'] &&
+             isValidString(data.targetId, 1, 128) &&
+             isValidString(data.targetTitle, 1, 200) &&
+             isValidString(data.employeeUid, 1, 128) &&
+             isValidString(data.employeeId, 1, 64) &&
+             isValidString(data.employeeName, 1, 120) &&
+             isValidString(data.departmentId, 1, 64) &&
+             isValidString(data.requestedField, 1, 100) &&
+             isValidString(data.currentValue, 1, 200) &&
+             isValidString(data.requestedValue, 1, 200) &&
+             isValidString(data.reason, 3, 600) &&
+             data.status in ['PENDING', 'APPROVED', 'REJECTED'] &&
+             isValidOptionalString(data, 'reviewerUid', 128) &&
+             isValidOptionalString(data, 'reviewerName', 120) &&
+             isValidOptionalString(data, 'reviewerRemarks', 500) &&
+             data.demoData is bool &&
+             isValidString(data.createdBy, 1, 128) &&
+             isValidString(data.updatedBy, 1, 128) &&
+             isValidTimestamps(data);
+    }
+
+    function isValidApproval(data) {
+      return isValidString(data.entityType, 2, 64) &&
+             isValidString(data.entityId, 1, 128) &&
+             isValidString(data.entityTitle, 1, 200) &&
+             isValidString(data.employeeUid, 0, 128) &&
+             isValidString(data.employeeId, 1, 64) &&
+             isValidString(data.employeeName, 1, 120) &&
+             isValidString(data.departmentId, 1, 64) &&
+             data.action in ['APPROVED', 'REJECTED'] &&
+             isValidString(data.reviewerUid, 1, 128) &&
+             isValidString(data.reviewerName, 1, 120) &&
+             isValidString(data.remarks, 0, 500) &&
+             data.demoData is bool &&
+             isValidString(data.createdBy, 1, 128) &&
+             isValidString(data.updatedBy, 1, 128) &&
+             isValidTimestamps(data);
+    }
+
+    function isValidExcelImport(data) {
+      return isValidString(data.fileName, 1, 200) &&
+             isValidString(data.targetType, 1, 64) &&
+             data.totalRows is int && data.totalRows >= 0 &&
+             data.importedCount is int && data.importedCount >= 0 &&
+             data.updatedCount is int && data.updatedCount >= 0 &&
+             data.duplicateCount is int && data.duplicateCount >= 0 &&
+             data.failedCount is int && data.failedCount >= 0 &&
+             isValidString(data.errorSummary, 0, 2000) &&
+             isValidString(data.departmentId, 0, 64) &&
+             data.demoData is bool &&
+             isValidString(data.createdBy, 1, 128) &&
+             isValidString(data.updatedBy, 1, 128) &&
+             isValidTimestamps(data);
+    }
+
+    function isValidAuditLog(data) {
+      return isValidString(data.entityType, 1, 64) &&
+             isValidString(data.entityId, 1, 128) &&
+             isValidString(data.action, 1, 64) &&
+             isValidString(data.fieldChanged, 1, 100) &&
+             isValidString(data.originalValue, 0, 500) &&
+             isValidString(data.updatedValue, 0, 500) &&
+             isValidString(data.actorUid, 1, 128) &&
+             isValidString(data.actorName, 1, 120) &&
+             isValidString(data.employeeId, 0, 64) &&
+             isValidString(data.departmentId, 0, 64) &&
+             data.demoData is bool &&
+             isValidString(data.createdBy, 1, 128) &&
+             isValidString(data.updatedBy, 1, 128) &&
+             isValidTimestamps(data);
+    }
+
+    function isValidAppSettings(data) {
+      return data.weightedScoringEnabled is bool &&
+             data.salesWeight is int && data.salesWeight >= 0 && data.salesWeight <= 100 &&
+             data.productionWeight is int && data.productionWeight >= 0 && data.productionWeight <= 100 &&
+             data.taskWeight is int && data.taskWeight >= 0 && data.taskWeight <= 100 &&
+             (data.salesWeight + data.productionWeight + data.taskWeight) == 100 &&
+             data.dailyReminderHour is int && data.dailyReminderHour >= 0 && data.dailyReminderHour <= 23 &&
+             data.dailyReminderMinute is int && data.dailyReminderMinute >= 0 && data.dailyReminderMinute <= 59 &&
+             data.behindScheduleThresholdPct is int && data.behindScheduleThresholdPct >= 0 && data.behindScheduleThresholdPct <= 100 &&
+             data.requireSupervisorApproval is bool &&
+             data.demoBannerVisible is bool &&
+             isValidString(data.createdBy, 1, 128) &&
+             isValidString(data.updatedBy, 1, 128) &&
+             isValidTimestamps(data);
+    }
+
+    // --- COLLECTION RULES ---
+
+    match /users/{uid} {
+      allow get: if isSignedIn() && isValidId(uid) && (request.auth.uid == uid || isSuperAdmin());
+      allow list: if isSuperAdmin();
+      allow create: if isSignedIn() && isValidId(uid) &&
+                       isValidUserAccount(incoming()) &&
+                       incoming().keys().hasAll(['uid', 'email', 'displayName', 'role', 'employeeId', 'departmentId', 'departmentName', 'accountStatus', 'preferredLanguage', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['uid', 'email', 'displayName', 'role', 'employeeId', 'departmentId', 'departmentName', 'accountStatus', 'preferredLanguage', 'photoUrl', 'fcmToken', 'createdAt', 'updatedAt']) &&
+                       (
+                         isSuperAdmin() ||
+                         (
+                           request.auth.uid == uid &&
+                           incoming().uid == request.auth.uid &&
+                           incoming().accountStatus == 'ACTIVE' &&
+                           (
+                             (isBootstrappedAdmin() && incoming().role == 'SUPER_ADMIN') ||
+                             (!isBootstrappedAdmin() && incoming().role == 'EMPLOYEE')
+                           )
+                         )
+                       );
+      allow update: if isSignedIn() && isValidId(uid) &&
+                       isValidUserAccount(incoming()) &&
+                       incoming().uid == existing().uid &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         isSuperAdmin() ||
+                         (
+                           request.auth.uid == uid &&
+                           incoming().role == existing().role &&
+                           incoming().accountStatus == existing().accountStatus &&
+                           incoming().employeeId == existing().employeeId &&
+                           incoming().departmentId == existing().departmentId &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'preferredLanguage', 'photoUrl', 'fcmToken', 'updatedAt'])
+                         )
+                       );
+      allow delete: if isSuperAdmin() && isValidId(uid);
+    }
+
+    match /employees/{employeeId} {
+      allow get: if isSignedIn() && isValidId(employeeId) && (
+        isSuperAdmin() ||
+        isDeptAdminFor(existing().departmentId) ||
+        existing().uid == request.auth.uid ||
+        isVerifiedEmailMatch(existing().email)
+      );
+      allow list: if isSignedIn() && (
+        isSuperAdmin() ||
+        isDeptAdminFor(existing().departmentId) ||
+        existing().uid == request.auth.uid ||
+        isVerifiedEmailMatch(existing().email)
+      );
+      allow create: if isSignedIn() && isValidId(employeeId) &&
+                       isValidEmployee(incoming()) &&
+                       incoming().keys().hasAll(['employeeCode', 'uid', 'name', 'mobileNumber', 'email', 'departmentId', 'departmentName', 'designation', 'category', 'reportingManagerId', 'reportingManagerName', 'dateOfJoining', 'loginId', 'role', 'accountStatus', 'demoData', 'createdAt', 'updatedAt', 'createdBy', 'updatedBy']) &&
+                       incoming().keys().hasOnly(['employeeCode', 'uid', 'name', 'mobileNumber', 'email', 'departmentId', 'departmentName', 'designation', 'category', 'reportingManagerId', 'reportingManagerName', 'dateOfJoining', 'loginId', 'role', 'accountStatus', 'demoData', 'createdAt', 'updatedAt', 'createdBy', 'updatedBy']) &&
+                       incoming().createdBy == request.auth.uid &&
+                       (
+                         isSuperAdmin() ||
+                         (
+                           request.auth.uid == incoming().uid &&
+                           incoming().role == 'EMPLOYEE' &&
+                           incoming().accountStatus == 'ACTIVE' &&
+                           incoming().email == request.auth.token.email
+                         )
+                       );
+      allow update: if isSignedIn() && isValidId(employeeId) &&
+                       isValidEmployee(incoming()) &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().createdBy == existing().createdBy &&
+                       (
+                         isSuperAdmin() ||
+                         (
+                           existing().uid == '' &&
+                           isVerifiedEmailMatch(existing().email) &&
+                           incoming().uid == request.auth.uid &&
+                           incoming().updatedBy == request.auth.uid &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['uid', 'updatedAt', 'updatedBy'])
+                         ) ||
+                         (
+                           existing().uid == request.auth.uid &&
+                           incoming().uid == existing().uid &&
+                           incoming().role == existing().role &&
+                           incoming().accountStatus == existing().accountStatus &&
+                           incoming().departmentId == existing().departmentId &&
+                           incoming().employeeCode == existing().employeeCode &&
+                           incoming().updatedBy == request.auth.uid &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['mobileNumber', 'name', 'updatedAt', 'updatedBy'])
+                         )
+                       );
+      allow delete: if isSuperAdmin() && isValidId(employeeId);
+    }
+
+    match /departments/{departmentId} {
+      allow get: if isSignedIn() && isValidId(departmentId);
+      allow list: if isSignedIn();
+      allow create: if isSuperAdmin() && isValidId(departmentId) &&
+                       isValidDepartment(incoming()) &&
+                       incoming().keys().hasAll(['code', 'name', 'headEmployeeId', 'headName', 'active', 'demoData', 'createdAt', 'updatedAt', 'createdBy', 'updatedBy']) &&
+                       incoming().keys().hasOnly(['code', 'name', 'headEmployeeId', 'headName', 'active', 'demoData', 'createdAt', 'updatedAt', 'createdBy', 'updatedBy']);
+      allow update: if isSuperAdmin() && isValidId(departmentId) &&
+                       isValidDepartment(incoming()) &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().createdBy == existing().createdBy;
+      allow delete: if isSuperAdmin() && isValidId(departmentId);
+    }
+
+    match /designations/{designationId} {
+      allow get: if isSignedIn() && isValidId(designationId);
+      allow list: if isSignedIn();
+      allow create: if isSuperAdmin() && isValidId(designationId) &&
+                       isValidDesignation(incoming()) &&
+                       incoming().keys().hasAll(['title', 'departmentId', 'category', 'active', 'demoData', 'createdAt', 'updatedAt', 'createdBy', 'updatedBy']) &&
+                       incoming().keys().hasOnly(['title', 'departmentId', 'category', 'active', 'demoData', 'createdAt', 'updatedAt', 'createdBy', 'updatedBy']);
+      allow update: if isSuperAdmin() && isValidId(designationId) &&
+                       isValidDesignation(incoming()) &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().createdBy == existing().createdBy;
+      allow delete: if isSuperAdmin() && isValidId(designationId);
+    }
+
+    match /sales_targets/{targetId} {
+      allow get: if isSignedIn() && isValidId(targetId) && (
+        isSuperAdmin() ||
+        isDeptAdminFor(existing().departmentId) ||
+        existing().employeeUid == request.auth.uid ||
+        isVerifiedEmailMatch(existing().employeeEmail)
+      );
+      allow list: if isSignedIn() && (
+        isSuperAdmin() ||
+        isDeptAdminFor(existing().departmentId) ||
+        existing().employeeUid == request.auth.uid ||
+        isVerifiedEmailMatch(existing().employeeEmail)
+      );
+      allow create: if isSignedIn() && isValidId(targetId) &&
+                       isValidSalesTarget(incoming()) &&
+                       incoming().keys().hasAll(['targetCode', 'employeeUid', 'employeeId', 'employeeName', 'employeeEmail', 'departmentId', 'departmentName', 'targetQuantity', 'targetSalesAmount', 'actualSalesQuantity', 'actualSalesAmount', 'startDate', 'endDate', 'reportingFrequency', 'status', 'demoData', 'createdAt', 'updatedAt', 'createdBy', 'updatedBy']) &&
+                       incoming().keys().hasOnly(['targetCode', 'employeeUid', 'employeeId', 'employeeName', 'employeeEmail', 'departmentId', 'departmentName', 'customerName', 'productName', 'targetQuantity', 'targetSalesAmount', 'actualSalesQuantity', 'actualSalesAmount', 'startDate', 'endDate', 'reportingFrequency', 'remarks', 'status', 'demoData', 'createdAt', 'updatedAt', 'createdBy', 'updatedBy']) &&
+                       incoming().createdBy == request.auth.uid &&
+                       (isSuperAdmin() || isDeptAdminFor(incoming().departmentId) || (incoming().demoData == true && incoming().employeeUid == request.auth.uid));
+      allow update: if isSignedIn() && isValidId(targetId) &&
+                       isValidSalesTarget(incoming()) &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().createdBy == existing().createdBy &&
+                       (
+                         isSuperAdmin() ||
+                         isDeptAdminFor(existing().departmentId) ||
+                         (
+                           (existing().employeeUid == request.auth.uid || (existing().employeeUid == '' && isVerifiedEmailMatch(existing().employeeEmail))) &&
+                           incoming().updatedBy == request.auth.uid &&
+                           incoming().targetQuantity == existing().targetQuantity &&
+                           incoming().targetSalesAmount == existing().targetSalesAmount &&
+                           incoming().startDate == existing().startDate &&
+                           incoming().endDate == existing().endDate &&
+                           incoming().reportingFrequency == existing().reportingFrequency &&
+                           incoming().employeeId == existing().employeeId &&
+                           incoming().departmentId == existing().departmentId &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['employeeUid', 'actualSalesQuantity', 'actualSalesAmount', 'remarks', 'status', 'updatedAt', 'updatedBy'])
+                         )
+                       );
+      allow delete: if isSignedIn() && isValidId(targetId) && (isSuperAdmin() || isDeptAdminFor(existing().departmentId));
+    }
+
+    match /production_targets/{targetId} {
+      allow get: if isSignedIn() && isValidId(targetId) && (
+        isSuperAdmin() ||
+        isDeptAdminFor(existing().departmentId) ||
+        existing().employeeUid == request.auth.uid ||
+        isVerifiedEmailMatch(existing().employeeEmail)
+      );
+      allow list: if isSignedIn() && (
+        isSuperAdmin() ||
+        isDeptAdminFor(existing().departmentId) ||
+        existing().employeeUid == request.auth.uid ||
+        isVerifiedEmailMatch(existing().employeeEmail)
+      );
+      allow create: if isSignedIn() && isValidId(targetId) &&
+                       isValidProductionTarget(incoming()) &&
+                       incoming().keys().hasAll(['targetCode', 'employeeUid', 'employeeId', 'employeeName', 'employeeEmail', 'departmentId', 'departmentName', 'productName', 'productCode', 'targetProductionQuantity', 'actualProductionQuantity', 'rejectedQuantity', 'acceptedQuantity', 'startDate', 'endDate', 'shift', 'status', 'demoData', 'createdAt', 'updatedAt', 'createdBy', 'updatedBy']) &&
+                       incoming().keys().hasOnly(['targetCode', 'employeeUid', 'employeeId', 'employeeName', 'employeeEmail', 'departmentId', 'departmentName', 'productName', 'productCode', 'productionLine', 'targetProductionQuantity', 'actualProductionQuantity', 'rejectedQuantity', 'acceptedQuantity', 'startDate', 'endDate', 'shift', 'remarks', 'status', 'demoData', 'createdAt', 'updatedAt', 'createdBy', 'updatedBy']) &&
+                       incoming().createdBy == request.auth.uid &&
+                       (isSuperAdmin() || isDeptAdminFor(incoming().departmentId) || (incoming().demoData == true && incoming().employeeUid == request.auth.uid));
+      allow update: if isSignedIn() && isValidId(targetId) &&
+                       isValidProductionTarget(incoming()) &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().createdBy == existing().createdBy &&
+                       (
+                         isSuperAdmin() ||
+                         isDeptAdminFor(existing().departmentId) ||
+                         (
+                           (existing().employeeUid == request.auth.uid || (existing().employeeUid == '' && isVerifiedEmailMatch(existing().employeeEmail))) &&
+                           incoming().updatedBy == request.auth.uid &&
+                           incoming().targetProductionQuantity == existing().targetProductionQuantity &&
+                           incoming().startDate == existing().startDate &&
+                           incoming().endDate == existing().endDate &&
+                           incoming().productName == existing().productName &&
+                           incoming().productCode == existing().productCode &&
+                           incoming().employeeId == existing().employeeId &&
+                           incoming().departmentId == existing().departmentId &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['employeeUid', 'actualProductionQuantity', 'rejectedQuantity', 'acceptedQuantity', 'remarks', 'status', 'updatedAt', 'updatedBy'])
+                         )
+                       );
+      allow delete: if isSignedIn() && isValidId(targetId) && (isSuperAdmin() || isDeptAdminFor(existing().departmentId));
+    }
+
+    match /tasks/{taskId} {
+      allow get: if isSignedIn() && isValidId(taskId) && (
+        isSuperAdmin() ||
+        isDeptAdminFor(existing().departmentId) ||
+        existing().assignedEmployeeUid == request.auth.uid ||
+        isVerifiedEmailMatch(existing().assignedEmployeeEmail)
+      );
+      allow list: if isSignedIn() && (
+        isSuperAdmin() ||
+        isDeptAdminFor(existing().departmentId) ||
+        existing().assignedEmployeeUid == request.auth.uid ||
+        isVerifiedEmailMatch(existing().assignedEmployeeEmail)
+      );
+      allow create: if isSignedIn() && isValidId(taskId) &&
+                       isValidWorkTask(incoming()) &&
+                       incoming().keys().hasAll(['taskCode', 'title', 'description', 'assignedEmployeeUid', 'assignedEmployeeId', 'assignedEmployeeName', 'assignedEmployeeEmail', 'departmentId', 'departmentName', 'priority', 'assignedDate', 'startDate', 'deadline', 'estimatedHours', 'actualHours', 'progressPercentage', 'status', 'attachmentCount', 'demoData', 'createdAt', 'updatedAt', 'createdBy', 'updatedBy']) &&
+                       incoming().keys().hasOnly(['taskCode', 'title', 'description', 'assignedEmployeeUid', 'assignedEmployeeId', 'assignedEmployeeName', 'assignedEmployeeEmail', 'departmentId', 'departmentName', 'priority', 'assignedDate', 'startDate', 'deadline', 'estimatedHours', 'actualHours', 'progressPercentage', 'status', 'employeeRemarks', 'supervisorRemarks', 'attachmentCount', 'completionDate', 'demoData', 'createdAt', 'updatedAt', 'createdBy', 'updatedBy']) &&
+                       incoming().createdBy == request.auth.uid &&
+                       (isSuperAdmin() || isDeptAdminFor(incoming().departmentId) || (incoming().demoData == true && incoming().assignedEmployeeUid == request.auth.uid));
+      allow update: if isSignedIn() && isValidId(taskId) &&
+                       isValidWorkTask(incoming()) &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().createdBy == existing().createdBy &&
+                       (
+                         isSuperAdmin() ||
+                         isDeptAdminFor(existing().departmentId) ||
+                         (
+                           existing().status != 'COMPLETED' &&
+                           (existing().assignedEmployeeUid == request.auth.uid || (existing().assignedEmployeeUid == '' && isVerifiedEmailMatch(existing().assignedEmployeeEmail))) &&
+                           incoming().updatedBy == request.auth.uid &&
+                           incoming().status in ['IN_PROGRESS', 'PENDING_APPROVAL', 'ON_HOLD'] &&
+                           incoming().title == existing().title &&
+                           incoming().description == existing().description &&
+                           incoming().deadline == existing().deadline &&
+                           incoming().priority == existing().priority &&
+                           incoming().estimatedHours == existing().estimatedHours &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['assignedEmployeeUid', 'actualHours', 'progressPercentage', 'status', 'employeeRemarks', 'attachmentCount', 'updatedAt', 'updatedBy'])
+                         )
+                       );
+      allow delete: if isSignedIn() && isValidId(taskId) && (isSuperAdmin() || isDeptAdminFor(existing().departmentId));
+    }
+
+    match /daily_progress/{progressId} {
+      allow get: if isSignedIn() && isValidId(progressId) && (
+        isSuperAdmin() ||
+        isDeptAdminFor(existing().departmentId) ||
+        existing().employeeUid == request.auth.uid
+      );
+      allow list: if isSignedIn() && (
+        isSuperAdmin() ||
+        isDeptAdminFor(existing().departmentId) ||
+        existing().employeeUid == request.auth.uid
+      );
+      allow create: if isSignedIn() && isValidId(progressId) &&
+                       isValidDailyProgress(incoming()) &&
+                       incoming().keys().hasAll(['entryDate', 'recordType', 'targetId', 'targetTitle', 'employeeUid', 'employeeId', 'employeeName', 'departmentId', 'departmentName', 'todaySalesAmount', 'todaySalesQuantity', 'todayProductionQty', 'todayRejectedQty', 'todayAcceptedQty', 'taskProgressPct', 'hoursSpent', 'workDescription', 'cumulativeAchievement', 'remainingTarget', 'remarks', 'editCount', 'demoData', 'createdAt', 'updatedAt', 'createdBy', 'updatedBy']) &&
+                       incoming().keys().hasOnly(['entryDate', 'recordType', 'targetId', 'targetTitle', 'employeeUid', 'employeeId', 'employeeName', 'departmentId', 'departmentName', 'todaySalesAmount', 'todaySalesQuantity', 'customerName', 'todayProductionQty', 'todayRejectedQty', 'todayAcceptedQty', 'taskProgressPct', 'hoursSpent', 'workDescription', 'cumulativeAchievement', 'remainingTarget', 'remarks', 'attachmentNote', 'editCount', 'demoData', 'createdAt', 'updatedAt', 'createdBy', 'updatedBy']) &&
+                       incoming().createdBy == request.auth.uid &&
+                       (
+                         isSuperAdmin() ||
+                         isDeptAdminFor(incoming().departmentId) ||
+                         incoming().employeeUid == request.auth.uid
+                       );
+      allow update: if isSignedIn() && isValidId(progressId) &&
+                       isValidDailyProgress(incoming()) &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().createdBy == existing().createdBy &&
+                       incoming().employeeUid == existing().employeeUid &&
+                       (
+                         isSuperAdmin() ||
+                         isDeptAdminFor(existing().departmentId) ||
+                         (
+                           existing().employeeUid == request.auth.uid &&
+                           incoming().updatedBy == request.auth.uid &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'todaySalesAmount', 'todaySalesQuantity', 'customerName',
+                             'todayProductionQty', 'todayRejectedQty', 'todayAcceptedQty',
+                             'taskProgressPct', 'hoursSpent', 'workDescription',
+                             'cumulativeAchievement', 'remainingTarget', 'remarks',
+                             'attachmentNote', 'editCount', 'updatedAt', 'updatedBy'
+                           ])
+                         )
+                       );
+      allow delete: if isSuperAdmin() && isValidId(progressId);
+    }
+
+    match /task_attachments/{attachmentId} {
+      allow get: if isSignedIn() && isValidId(attachmentId) && (
+        isSuperAdmin() ||
+        isDeptAdminFor(existing().departmentId) ||
+        existing().employeeUid == request.auth.uid
+      );
+      allow list: if isSignedIn() && (
+        isSuperAdmin() ||
+        isDeptAdminFor(existing().departmentId) ||
+        existing().employeeUid == request.auth.uid
+      );
+      allow create: if isSignedIn() && isValidId(attachmentId) &&
+                       isValidTaskAttachment(incoming()) &&
+                       incoming().keys().hasAll(['taskId', 'employeeUid', 'employeeId', 'departmentId', 'fileName', 'mimeType', 'sizeBytes', 'demoData', 'createdAt', 'updatedAt', 'createdBy', 'updatedBy']) &&
+                       incoming().keys().hasOnly(['taskId', 'progressId', 'employeeUid', 'employeeId', 'departmentId', 'fileName', 'mimeType', 'sizeBytes', 'thumbnailBase64', 'notes', 'demoData', 'createdAt', 'updatedAt', 'createdBy', 'updatedBy']) &&
+                       incoming().createdBy == request.auth.uid &&
+                       (isSuperAdmin() || incoming().employeeUid == request.auth.uid);
+      allow update: if false;
+      allow delete: if isSignedIn() && isValidId(attachmentId) && (isSuperAdmin() || existing().employeeUid == request.auth.uid);
+    }
+
+    match /notifications/{notificationId} {
+      allow get: if isSignedIn() && isValidId(notificationId) && (
+        isSuperAdmin() ||
+        isDeptAdminFor(existing().departmentId) ||
+        existing().recipientUid == request.auth.uid
+      );
+      allow list: if isSignedIn() && (
+        isSuperAdmin() ||
+        isDeptAdminFor(existing().departmentId) ||
+        existing().recipientUid == request.auth.uid
+      );
+      allow create: if isSignedIn() && isValidId(notificationId) &&
+                       isValidNotification(incoming()) &&
+                       incoming().keys().hasAll(['recipientUid', 'recipientEmployeeId', 'departmentId', 'type', 'title', 'message', 'relatedId', 'relatedType', 'read', 'demoData', 'createdAt', 'updatedAt', 'createdBy', 'updatedBy']) &&
+                       incoming().keys().hasOnly(['recipientUid', 'recipientEmployeeId', 'departmentId', 'type', 'title', 'message', 'relatedId', 'relatedType', 'read', 'demoData', 'createdAt', 'updatedAt', 'createdBy', 'updatedBy']) &&
+                       incoming().createdBy == request.auth.uid &&
+                       (isSuperAdmin() || isDeptAdminFor(incoming().departmentId) || incoming().recipientUid == request.auth.uid || incoming().type in ['TASK_COMPLETED', 'CHANGE_REQUEST']);
+      allow update: if isSignedIn() && isValidId(notificationId) &&
+                       isValidNotification(incoming()) &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().createdBy == existing().createdBy &&
+                       (
+                         isSuperAdmin() ||
+                         (
+                           existing().recipientUid == request.auth.uid &&
+                           incoming().updatedBy == request.auth.uid &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['read', 'updatedAt', 'updatedBy'])
+                         )
+                       );
+      allow delete: if isSignedIn() && isValidId(notificationId) && (isSuperAdmin() || existing().recipientUid == request.auth.uid);
+    }
+
+    match /target_change_requests/{requestId} {
+      allow get: if isSignedIn() && isValidId(requestId) && (
+        isSuperAdmin() ||
+        isDeptAdminFor(existing().departmentId) ||
+        existing().employeeUid == request.auth.uid
+      );
+      allow list: if isSignedIn() && (
+        isSuperAdmin() ||
+        isDeptAdminFor(existing().departmentId) ||
+        existing().employeeUid == request.auth.uid
+      );
+      allow create: if isSignedIn() && isValidId(requestId) &&
+                       isValidChangeRequest(incoming()) &&
+                       incoming().keys().hasAll(['targetType', 'targetId', 'targetTitle', 'employeeUid', 'employeeId', 'employeeName', 'departmentId', 'requestedField', 'currentValue', 'requestedValue', 'reason', 'status', 'demoData', 'createdAt', 'updatedAt', 'createdBy', 'updatedBy']) &&
+                       incoming().keys().hasOnly(['targetType', 'targetId', 'targetTitle', 'employeeUid', 'employeeId', 'employeeName', 'departmentId', 'requestedField', 'currentValue', 'requestedValue', 'reason', 'status', 'reviewerUid', 'reviewerName', 'reviewerRemarks', 'demoData', 'createdAt', 'updatedAt', 'createdBy', 'updatedBy']) &&
+                       incoming().createdBy == request.auth.uid &&
+                       incoming().status == 'PENDING' &&
+                       (isSuperAdmin() || incoming().employeeUid == request.auth.uid);
+      allow update: if isSignedIn() && isValidId(requestId) &&
+                       isValidChangeRequest(incoming()) &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().createdBy == existing().createdBy &&
+                       existing().status == 'PENDING' &&
+                       (isSuperAdmin() || isDeptAdminFor(existing().departmentId)) &&
+                       incoming().status in ['APPROVED', 'REJECTED'] &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reviewerUid', 'reviewerName', 'reviewerRemarks', 'updatedAt', 'updatedBy']);
+      allow delete: if isSuperAdmin() && isValidId(requestId);
+    }
+
+    match /approvals/{approvalId} {
+      allow get: if isSignedIn() && isValidId(approvalId) && (
+        isSuperAdmin() ||
+        isDeptAdminFor(existing().departmentId) ||
+        existing().employeeUid == request.auth.uid
+      );
+      allow list: if isSignedIn() && (
+        isSuperAdmin() ||
+        isDeptAdminFor(existing().departmentId) ||
+        existing().employeeUid == request.auth.uid
+      );
+      allow create: if isSignedIn() && isValidId(approvalId) &&
+                       isValidApproval(incoming()) &&
+                       incoming().keys().hasAll(['entityType', 'entityId', 'entityTitle', 'employeeUid', 'employeeId', 'employeeName', 'departmentId', 'action', 'reviewerUid', 'reviewerName', 'remarks', 'demoData', 'createdAt', 'updatedAt', 'createdBy', 'updatedBy']) &&
+                       incoming().keys().hasOnly(['entityType', 'entityId', 'entityTitle', 'employeeUid', 'employeeId', 'employeeName', 'departmentId', 'action', 'reviewerUid', 'reviewerName', 'remarks', 'demoData', 'createdAt', 'updatedAt', 'createdBy', 'updatedBy']) &&
+                       incoming().createdBy == request.auth.uid &&
+                       (isSuperAdmin() || isDeptAdminFor(incoming().departmentId));
+      allow update, delete: if false;
+    }
+
+    match /excel_import_history/{importId} {
+      allow get: if isSignedIn() && isValidId(importId) && (isSuperAdmin() || isDeptAdmin());
+      allow list: if isSignedIn() && (isSuperAdmin() || isDeptAdmin());
+      allow create: if isSignedIn() && isValidId(importId) &&
+                       isValidExcelImport(incoming()) &&
+                       incoming().keys().hasAll(['fileName', 'targetType', 'totalRows', 'importedCount', 'updatedCount', 'duplicateCount', 'failedCount', 'errorSummary', 'departmentId', 'demoData', 'createdAt', 'updatedAt', 'createdBy', 'updatedBy']) &&
+                       incoming().keys().hasOnly(['fileName', 'targetType', 'totalRows', 'importedCount', 'updatedCount', 'duplicateCount', 'failedCount', 'errorSummary', 'departmentId', 'demoData', 'createdAt', 'updatedAt', 'createdBy', 'updatedBy']) &&
+                       incoming().createdBy == request.auth.uid &&
+                       (isSuperAdmin() || isDeptAdmin());
+      allow update, delete: if false;
+    }
+
+    match /audit_logs/{logId} {
+      allow get: if isSignedIn() && isValidId(logId) && (
+        isSuperAdmin() ||
+        isDeptAdminFor(existing().departmentId) ||
+        existing().actorUid == request.auth.uid
+      );
+      allow list: if isSignedIn() && (
+        isSuperAdmin() ||
+        isDeptAdminFor(existing().departmentId) ||
+        existing().actorUid == request.auth.uid
+      );
+      allow create: if isSignedIn() && isValidId(logId) &&
+                       isValidAuditLog(incoming()) &&
+                       incoming().keys().hasAll(['entityType', 'entityId', 'action', 'fieldChanged', 'originalValue', 'updatedValue', 'actorUid', 'actorName', 'employeeId', 'departmentId', 'demoData', 'createdAt', 'updatedAt', 'createdBy', 'updatedBy']) &&
+                       incoming().keys().hasOnly(['entityType', 'entityId', 'action', 'fieldChanged', 'originalValue', 'updatedValue', 'actorUid', 'actorName', 'employeeId', 'departmentId', 'demoData', 'createdAt', 'updatedAt', 'createdBy', 'updatedBy']) &&
+                       incoming().actorUid == request.auth.uid &&
+                       incoming().createdBy == request.auth.uid;
+      allow update, delete: if false;
+    }
+
+    match /app_settings/{settingId} {
+      allow get: if isSignedIn() && isValidId(settingId);
+      allow list: if isSignedIn();
+      allow create: if isSuperAdmin() && isValidId(settingId) &&
+                       isValidAppSettings(incoming()) &&
+                       incoming().keys().hasAll(['weightedScoringEnabled', 'salesWeight', 'productionWeight', 'taskWeight', 'dailyReminderHour', 'dailyReminderMinute', 'behindScheduleThresholdPct', 'requireSupervisorApproval', 'demoBannerVisible', 'createdAt', 'updatedAt', 'createdBy', 'updatedBy']) &&
+                       incoming().keys().hasOnly(['weightedScoringEnabled', 'salesWeight', 'productionWeight', 'taskWeight', 'dailyReminderHour', 'dailyReminderMinute', 'behindScheduleThresholdPct', 'requireSupervisorApproval', 'demoBannerVisible', 'createdAt', 'updatedAt', 'createdBy', 'updatedBy']);
+      allow update: if isSuperAdmin() && isValidId(settingId) &&
+                       isValidAppSettings(incoming()) &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().createdBy == existing().createdBy;
+      allow delete: if false;
+    }
+  }
+}

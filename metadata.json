@@ -1,0 +1,6 @@
+{
+  "name": "NI Performance Tracker",
+  "description": "Enterprise staff performance monitoring, targets, Excel import/export, and analytics platform for National Industries.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

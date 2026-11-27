@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NATIONAL INDUSTRIES — Web Admin Panel</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+
+  <!-- Firebase Config & Google Sign-In Gate -->
+  <div id="authView" class="auth-wrapper">
+    <div class="auth-card">
+      <div class="auth-logo-band">
+        <img src="assets/ni-logo.jpg" alt="National Industries Logo" />
+        <div class="brand-title">NATIONAL INDUSTRIES</div>
+        <div class="brand-sub">NI Performance Tracker • Web Admin Console</div>
+      </div>
+      <div class="auth-body">
+        <h2 class="auth-title">Admin Sign In</h2>
+        <p class="auth-subtitle">
+          Sign in with an authorized Super Admin or Department Supervisor Google account
+          (e.g. <strong>it.helpdesk@nationalindustries.in</strong> or <strong>hrm-u3@nationalindustries.in</strong>)
+          to manage departments, tasks, employees, and target dates.
+        </p>
+
+        <div id="authError" class="alert alert-error hidden"></div>
+
+        <div id="configBanner" class="alert alert-info hidden">
+          Enter your Firebase Web App credentials from Firebase Console (Project Settings &rarr; Your Apps &rarr; Web App) to connect to Firestore.
+        </div>
+
+        <div style="display:flex; flex-direction:column; gap:10px;">
+          <button id="googleSignInBtn" class="btn btn-primary" style="width:100%;">
+            Sign in with Google
+          </button>
+          <button id="openFirebaseConfigBtn" class="btn btn-outline" style="width:100%;">
+            Configure Firebase Web App Connection
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Authenticated Admin Dashboard Shell -->
+  <div id="appShell" class="app-shell hidden">
+    <aside class="sidebar">
+      <div class="brand-header">
+        <img src="assets/ni-logo.jpg" alt="NI Logo" />
+        <div>
+          <div class="brand-title">NATIONAL IND.</div>
+          <div class="brand-sub">Web Admin Panel</div>
+        </div>
+      </div>
+
+      <nav class="nav-list">
+        <button class="nav-btn active" data-section="overview">Overview</button>
+        <button class="nav-btn" data-section="departments">Departments</button>
+        <button class="nav-btn" data-section="employees">Employees Master</button>
+        <button class="nav-btn" data-section="tasks">Tasks &amp; Deadlines</button>
+        <button class="nav-btn" data-section="targets">
+          <span>Targets &amp; Dates</span>
+          <span id="pendingApprovalsBadge" class="nav-badge hidden">0</span>
+        </button>
+        <button class="nav-btn" data-section="audit">Audit Logs</button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div style="font-size:0.82rem;">
+          <div id="currentUserName" style="font-weight:700;">Admin</div>
+          <div id="currentUserEmail" style="color:var(--ni-muted); word-break:break-all;"></div>
+          <div style="margin-top:4px;"><span id="currentUserRole" class="pill pill-red">SUPER_ADMIN</span></div>
+        </div>
+        <button id="editConfigFromShellBtn" class="btn btn-outline btn-sm">Firebase Config</button>
+        <button id="signOutBtn" class="btn btn-danger btn-sm">Sign Out</button>
+      </div>
+    </aside>
+
+    <main class="main-area">
+      <header class="topbar">
+        <div class="topbar-left">
+          <h1 id="pageTitle">Operations Overview</h1>
+          <p id="pageSubtitle">Centralized real-time management synced with NI Performance Tracker</p>
+        </div>
+        <div class="topbar-actions">
+          <div class="scope-toggle" role="group" aria-label="Data Scope">
+            <button class="scope-btn active" data-scope="live">Company Live</button>
+            <button class="scope-btn" data-scope="demo">DEMO DATA</button>
+          </div>
+          <input id="globalSearchInput" type="text" placeholder="Search ID, name, product, task..." style="min-width:240px;" />
+        </div>
+      </header>
+
+      <section id="mainContent" class="content"></section>
+    </main>
+  </div>
+
+  <!-- Reusable Editor Modal -->
+  <div id="modalBackdrop" class="modal-backdrop hidden">
+    <div class="modal">
+      <div class="modal-header">
+        <h3 id="modalTitle">Edit Record</h3>
+        <button id="modalCloseBtn" class="btn btn-outline btn-sm">Close</button>
+      </div>
+      <form id="modalForm">
+        <div id="modalBody" class="modal-body"></div>
+        <div class="modal-footer">
+          <button type="button" id="modalCancelBtn" class="btn btn-outline">Cancel</button>
+          <button type="submit" id="modalSaveBtn" class="btn btn-primary">Save Changes</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="ni_red">#D0111A</color>
+    <color name="ni_red_dark">#9E0B12</color>
+    <color name="ni_purple_ink">#4C1D6B</color>
+    <color name="ni_amber">#D97706</color>
+    <color name="ni_bg">#FFFFFF</color>
+    <color name="black">#FF000000</color>
+    <color name="white">#FFFFFFFF</color>
+</resources>
